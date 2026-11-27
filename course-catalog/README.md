@@ -71,3 +71,19 @@ the like button and the enrollment form call the API from the browser, so they n
 - Network: `courses` red; like and form work; `/courses` shows `error.tsx`.
 - Cause: `KeyError: 'ofset'` gives a 500 produced outside `CORSMiddleware`, so it has no CORS headers.
 - How I found it: step 5 (traceback in the FastAPI terminal) and the fact that the server-side `/courses` page also failed.
+
+## Lab 8
+
+`/my-courses` (GraphQL, one POST) and `/my-courses-rest` (REST, 5 requests in 2 rounds) show the same
+"My courses" screen for student 2. Helpers: `lib/api.ts` (`getJson`) and `lib/graphql.ts` (`gql`, throws
+`GraphQLRequestError` when the answer has `errors`, because GraphQL errors come with status 200).
+
+## Lab 9
+
+Login without exposing the token to page JavaScript:
+
+- `/login`: the `login` Server Action posts the form to `/auth/login` and stores the token in the
+  `session` cookie (`httpOnly`, `Secure`, `SameSite=Lax`, `path=/`, 900 s) via `lib/session.ts`.
+- `proxy.ts`: quick check, redirects `/account` to `/login` when there is no cookie.
+- `lib/dal.ts`: `verifySession()` sends the token to `GET /me`; 401 -> `/login`. This is the real check.
+- `/account`: shows e-mail and role; "Log out" deletes the cookie.
