@@ -1,11 +1,6 @@
 import { notFound } from "next/navigation";
 import { LikeButton } from "@/components/LikeButton";
-import { getCourse, getCourses } from "@/lib/courses";
-
-export async function generateStaticParams() {
-  const courses = await getCourses();
-  return courses.map((course) => ({ id: course.id }));
-}
+import { getCourse } from "@/lib/courses";
 
 export default async function CoursePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
