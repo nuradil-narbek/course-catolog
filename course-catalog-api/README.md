@@ -1,7 +1,8 @@
 # course-catalog-api
 
 Backend of the course catalog: FastAPI, SQLAlchemy 2.1, PostgreSQL, Alembic, and
-GraphQL on Strawberry as a second entrance (Labs 4-8 of "Advanced Web Technologies").
+GraphQL on Strawberry as a second entrance, and JWT login with roles
+(Labs 4-9 of "Advanced Web Technologies").
 
 ## How to run
 
@@ -21,12 +22,26 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
+# put a key into SECRET_KEY in .env:
+python -c "import secrets; print(secrets.token_hex(32))"
 alembic upgrade head
 psql -h localhost -U catalog_app -d course_catalog -v ON_ERROR_STOP=1 -f seed.sql
+python seed_users.py
 fastapi dev main.py
 ```
 
-REST docs: http://localhost:8000/docs. GraphiQL: http://localhost:8000/graphql. The password `change-me` is for
+REST docs: http://localhost:8000/docs. GraphiQL: http://localhost:8000/graphql.
+
+Demo users (course passwords; a real project never publishes them):
+
+| E-mail | Role | Password |
+|--------|------|----------|
+| admin@example.com | admin | admin-demo-password |
+| aigerim@example.com | student (student 1) | aigerim-demo-pass |
+| daniyar@example.com | student (student 2) | daniyar-demo-pass |
+| asel@example.com | student (student 3) | asel-demo-password |
+
+`seed.sql` also clears `users`: after it, always run `python seed_users.py`. The password `change-me` is for
 teaching; in a real project, passwords are never put into the repository.
 
 ## Lab 4-5 checks
@@ -177,3 +192,78 @@ With `max_depth=2` the "My courses" query (depth 3) would be rejected.
 - Rules and their errors live in `services.py` once; REST and GraphQL only translate the code (409 vs `userErrors`). Two copies of the rules would drift apart.
 - Loaders are created in `Context`, so each request has its own cache: a shared one would leak data between users and miss database changes. The batch function matches rows to keys by value, because the database order is not the key order (experiment 5).
 - `check_limit` and `parse_id` give clear errors for cases we foresaw; `MaskErrors` hides everything else (database errors, bugs) from the client, while the full text stays in the server log.
+
+## Lab 9
+
+### Access matrix
+
+The codes come from `python try_access.py` (14 of 14 as expected). The "-" cell: the
+administrator has no student profile, so there is nobody to enroll "for yourself".
+
+| Request | Anonymous | Student | Administrator |
+|---------|-----------|---------|---------------|
+| `GET /courses` | 200 | 200 | 200 |
+| `GET /me` | 401 | 200 | 200 |
+| `GET /enrollments` | 401 | 403 | 200 |
+| `POST /enrollments`, for yourself | 401 | 201 | - |
+| `POST /enrollments`, for another | 401 | 403 | 201 |
+
+### Open spots
+
+Found by `scan_routes.py` and `scan_graphql.py`; not closed in this lab.
+
+| Route or field | Verdict | How to close it |
+|----------------|---------|-----------------|
+| `GET /` | by design: health check | no need |
+| `GET /courses` | by design: the catalog is public | no need |
+| `GET /courses/{id}` | by design: public course page | no need |
+| `POST /courses/{id}/like` | a hole: an anonymous caller inflates the counter | `CurrentUser`, one like per user |
+| `POST /students` | a hole: anyone creates student profiles | `AdminUser` |
+| `GET /students/{id}` | a hole: anyone reads a student's e-mail | `CurrentUser` + `can_access_student` |
+| `GET /students/{id}/enrollments` | a hole: anyone reads a student's courses | `CurrentUser` + `can_access_student` |
+| `GET /stats/courses` | by design: aggregated counts, no personal data | no need |
+| GraphQL `courses` | by design: public catalog | no need |
+| GraphQL `course` | by design: public course | no need |
+| GraphQL `student` | a hole: name and enrollments of any student (email is closed) | `IsSelfOrAdmin` on the query |
+| GraphQL `enrollments` | a hole: all students' enrollments | `IsAdmin` |
+| GraphQL `Course.enrollments` | a hole: who is enrolled in a course | `IsAdmin` on the field |
+| GraphQL `Student.enrollments` | a hole: another student's courses | `IsSelfOrAdmin` on the field |
+| GraphQL `enroll` | a hole: same as `POST /enrollments`, but without the owner check | move the check into `services.enroll` so both entrances share it |
+| GraphQL `likeCourse` | a hole: anonymous likes | `IsAuthenticated` |
+
+### Threat table
+
+| Where | What can break | How it is covered | How I checked |
+|-------|----------------|-------------------|---------------|
+| The login form | revealing which e-mails exist (text or time) | one text `Incorrect email or password`; `DUMMY_HASH` verified for unknown e-mails | `try_auth.py` 6 of 6; experiment 2: 31.9 vs 31.8 ms, without the dummy hash 2.3 vs 31.4 ms |
+| Passwords and the key | a leaked table reveals passwords; a weak or missing key | Argon2id hashes (m=65536, t=3, p=4, salt per hash); `SECRET_KEY` from `.env`, min 32 chars, `.env` in `.gitignore` | `check_users.py` 4 of 4; experiment 1: no key / short key -> `ValidationError` |
+| Token and role | forged, expired, unsigned tokens; stale role in the token | signature, `algorithms`, `issuer`, `require`, user lookup; role read from the database | `try_tokens.py` 9 of 9 (3 of 9 with the signature off); experiment 4: 200 -> 403 -> 200 with the same token |
+| Permissions on objects | BOLA, forgotten routes, a closed GraphQL field reached by another path | `require_admin`, `can_access_student`, `IsSelfOrAdmin` on the type field, nullable | `try_access.py` 14 of 14 (13 without the owner check); `try_graphql_access.py` 9 of 9; scanners |
+| Cookie and Next.js | token theft by XSS; forged cookie | `httpOnly`, `Secure`, `SameSite=Lax`, 900 s; `proxy.ts` + `verifySession()` asks the API | DevTools flags, empty `document.cookie`; experiment 7: forged cookie -> 307, with only `proxy.ts` -> 200 |
+| Logout and lifetime | a stolen token keeps working | 15-minute lifetime | experiment 8: `/me` with the copied token still 200 after "Log out" |
+
+Deliberately not closed:
+
+- Limiting login attempts: I would keep the counter in a shared store (a database table or Redis), not in process memory, because several server processes would each have their own counter. Limit by e-mail and IP together: a limit on the e-mail alone lets an attacker lock out someone else's account on purpose.
+- The token after "Log out": I would choose `token_version` in `users` (one integer compared on every request, we already read the user row anyway) or a short access token with a refresh token stored in the database. Each adds state the server must check.
+
+### Experiment log
+
+| No. | Experiment | What I saw | Cause | How I fixed it |
+|-----|------------|------------|-------|----------------|
+| 1 | no key, a short key; two hashes of one password | `secret_key Field required`; `String should have at least 32 characters`; two different hashes `$argon2id$v=19$m=65536,t=3,p=4$...`, both verify, hash took ~37 ms | no default value, so the app refuses to start; a new salt each time | restored the real key; fast SHA-256 would let attackers try billions of passwords per second |
+| 2 | login time with and without `DUMMY_HASH` | with: 31.9 / 31.8 ms; without: 2.3 / 31.4 ms (about 14x) | without a hash for unknown e-mails the answer is faster, so time reveals registered e-mails | `git restore auth.py` |
+| 3 | nine forged tokens; signature check turned off | 9 of 9; with `verify_signature: False` 3 of 9, edited and `alg none` tokens logged in as `admin@example.com` | without the signature PyJWT also skips `exp`, `iss`, and `require` | `git restore security.py`; the signature is the most important protection |
+| 4 | the role changes in the database, the token is the same | admin token on `/enrollments`: 200 -> 403 -> 200 | the role is read from `users` on every request | restored `role = 'admin'` |
+| 5 | the owner check in `POST /enrollments` removed | 13 of 14: `201 (want 403)`; Aigerim enrolled Daniyar in web-security | BOLA: `studentId` from the body was trusted | `git restore main.py`; deleted the enrollment |
+| 6 | the path closed, not the field; the closed field not nullable | a: `email daniyar@example.com`, `4 shown, 0 hidden`; b: `"student": null` with error at `["student", "email"]` | a: `student(id)` and `enrollments` reach the same field; b: null rises to the nullable parent | the protection sits on the type field, not on the root query; the field is `str \| None` |
+| 7 | a forged cookie; protection only in `proxy.ts` | forged cookie: 307, API log `GET /me 401`; without `verifySession()`: 200 "Secret account data" | `proxy.ts` only checks that a cookie exists | `git restore app/account/page.tsx` |
+| 8 | the token after "Log out" | the copied token still gives 200 on `/me` | logout only deletes the cookie; the token is valid until `exp` (15 min) | not fixed: see "Deliberately not closed" |
+
+Logout guarantees that this browser no longer sends the token; it does not guarantee that a copied token stops working before it expires.
+
+### Decisions
+
+- The role is read from the database on every request, not from the token. The price is one `SELECT` on `users` per request; the gain is that a role change or a deleted user takes effect immediately (experiment 4).
+- A closed GraphQL field allows null, so a denial removes only that field, not the whole parent (experiment 6b). The permission hangs on the type field, because the same data is reachable through several queries (experiment 6a).
+- `proxy.ts` only checks that a cookie exists and cannot check the signature, so any made-up cookie passes it (experiment 7). `verifySession()` next to the data asks the API, which verifies the token for real.
