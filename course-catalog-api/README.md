@@ -25,3 +25,15 @@ Docs: http://localhost:8000/docs
 | `/courses?page=4&page_size=2` | `[]` |
 | `/courses/web-security` | one course |
 | `/courses/nope` | 404 `{"detail": "Course not found"}` |
+
+## What changed (Lab 5)
+
+- CORS: `CORSMiddleware` allows only `http://localhost:3000` (scheme, host, port, no slash). The browser
+  needs this permission to read API responses from a page on another origin.
+- JSON is camelCase (`isElective`) via `CamelModel` (`alias_generator=to_camel`, `validate_by_name=True`).
+  Query parameters keep their names: `?is_elective=true`.
+- New routes:
+  - `POST /courses/{id}/like` -> `200` with the course, likes + 1; unknown course -> `404`.
+  - `POST /enrollments` with `{"courseId": "web-security", "studentName": "Aigerim"}` -> `201`
+    `{"courseId": "web-security", "studentName": "Aigerim", "id": 1}`; name "A" -> `422`; unknown course -> `404`.
+  - `GET /enrollments` -> list of enrollments.
