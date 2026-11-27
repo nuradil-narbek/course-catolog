@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { EnrollForm } from "@/components/EnrollForm";
 import { LikeButton } from "@/components/LikeButton";
 import { getCourse } from "@/lib/courses";
 
@@ -13,8 +14,10 @@ export default async function CoursePage({ params }: { params: Promise<{ id: str
       <p className="mt-2">{course.description}</p>
       <p className="mt-2">{course.credits} credits</p>
       <div className="mt-4">
-        <LikeButton initialLikes={course.likes} />
+        <LikeButton courseId={course.id} initialLikes={course.likes} />
       </div>
+      <h2 className="mt-6 mb-2 text-xl font-semibold">Enroll in this course</h2>
+      <EnrollForm courseId={course.id} />
     </main>
   );
 }
