@@ -2,6 +2,65 @@
 
 PostgreSQL schema for the course catalog (Lab 6, "Advanced Web Technologies").
 
+## How to run
+
+PostgreSQL 16 or newer is required. Once, as the `postgres` superuser:
+
+```sql
+CREATE ROLE catalog_app LOGIN PASSWORD 'change-me';
+CREATE DATABASE course_catalog OWNER catalog_app;
+```
+
+Then, from the project folder (it stops at the first error):
+
+```bash
+psql -h localhost -U catalog_app -d course_catalog -v ON_ERROR_STOP=1 -f schema.sql
+psql -h localhost -U catalog_app -d course_catalog -v ON_ERROR_STOP=1 -f seed.sql
+psql -h localhost -U catalog_app -d course_catalog -v ON_ERROR_STOP=1 -f queries.sql
+```
+
+The password `change-me` is for teaching; real projects keep passwords out of git.
+
+## Schema
+
+```mermaid
+erDiagram
+    COURSES ||--o{ ENROLLMENTS : "course enrollments"
+    STUDENTS ||--o{ ENROLLMENTS : "student enrollments"
+    COURSES {
+        text id PK "course slug"
+        text title
+        text description
+        integer credits
+        boolean is_elective
+        integer likes
+    }
+    STUDENTS {
+        bigint id PK
+        text name
+        text email UK
+    }
+    ENROLLMENTS {
+        bigint id PK
+        text course_id FK
+        bigint student_id FK
+        timestamptz enrolled_at
+    }
+```
+
+Three tables: `courses`, `students`, and `enrollments`. Each enrollment points to one course and one
+student, so courses and students are one-to-many with enrollments. Together this is a many-to-many
+relation between students and courses, stored in `enrollments`.
+
+## Design decisions
+
+- `courses.id` is a text slug: readable in URLs and stable, but long and editable by hand.
+  `students.id` is an automatic bigint: compact and never repeated, but meaningless to people.
+- `RESTRICT` on `course_id`: a course with students must not disappear by accident.
+  `CASCADE` on `student_id`: when a student is deleted, their enrollments mean nothing and go with them.
+- `timestamptz` stores a moment in time independent of the server time zone; `timestamp` would lose the zone.
+  `text` has no arbitrary length limit and works as fast as `varchar(n)`; real limits go into CHECK.
+
 ## Constraint violation log
 
 Commands were run with `\set VERBOSITY verbose` (PostgreSQL 16).
@@ -72,3 +131,15 @@ Scenario: enroll a new student in a course — two inserts in one transaction.
   After `ROLLBACK` the first insert was gone too: `count = 0` for madina@example.com.
 - Window B saw `count = 0` before `COMMIT` and `count = 1` after `COMMIT` (read committed).
 - Without a transaction the first insert would stay: a student with no enrollment, half an operation.
+
+## Self-review against the checklist
+
+| What to check | Result |
+|---------------|--------|
+| Keys | yes: every table has a PK; enrollments has FKs to courses and students |
+| Types | yes: bigint ids, timestamptz for enrolled_at, integer credits (no money in the schema) |
+| Required values | yes: every column is NOT NULL, defaults for is_elective, likes, enrolled_at |
+| Constraints | yes: CHECK credits > 0, likes >= 0, name length >= 2; UNIQUE email and (course_id, student_id); same as Pydantic |
+| Deletion | yes: RESTRICT for courses, CASCADE for students, chosen deliberately |
+| Normalization | yes: each fact stored once, no lists in cells |
+| Indexes and names | yes: index on enrollments.student_id; snake_case, plural tables, `course_id` style FKs |
