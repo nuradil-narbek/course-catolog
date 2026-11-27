@@ -7,7 +7,7 @@ export default async function CoursesPage() {
   return (
     <main className="p-6">
       <h1 className="mb-4 text-2xl font-bold">Courses</h1>
-      <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {courses.map((course) => (
           <CourseCard key={course.id} {...course} />
         ))}
