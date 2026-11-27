@@ -23,3 +23,42 @@ Commands were run with `\set VERBOSITY verbose` (PostgreSQL 16).
 Why check in the database if Pydantic already checks the name: the API is not the only writer.
 psql, migrations, scripts, and future services write to the same tables, and only the database
 sees every write. Pydantic gives the user a nice 422; the constraint guarantees the data stays valid.
+
+## Index: EXPLAIN before and after
+
+Query: `SELECT * FROM enrollments WHERE student_id = 777;`
+Database idx_demo: 500 courses, 20,000 students, 50,000 enrollments.
+
+| | Before the index | After the index |
+|---|------------------|-----------------|
+| Access method | Seq Scan | Bitmap Index Scan on enrollments_student_id_idx |
+| cost | 0.00..1042.00 | 4.31..15.59 |
+| Rows Removed by Filter | 49997 | 0 |
+| Execution Time | 2.562 ms | 0.040 ms |
+
+Before:
+
+```
+Seq Scan on enrollments  (cost=0.00..1042.00 rows=3 width=34)
+  Filter: (student_id = 777)
+```
+
+After:
+
+```
+Bitmap Heap Scan on enrollments  (cost=4.31..15.59 rows=3 width=34)
+  Recheck Cond: (student_id = 777)
+  ->  Bitmap Index Scan on enrollments_student_id_idx  (cost=0.00..4.31 rows=3 width=0)
+        Index Cond: (student_id = 777)
+```
+
+The index takes 896 kB next to a 3336 kB table.
+
+Answers:
+
+1. PostgreSQL creates indexes only for PRIMARY KEY and UNIQUE. `email` is UNIQUE, `course_id` is the first
+   column of the unique pair; a FOREIGN KEY gets no index, and `student_id` is only the second column of the pair.
+2. Six rows fit on one page, so reading it (cost 1.07) is cheaper than going through the index. On 50,000
+   rows reading the whole table costs about 1042, so the index wins. The planner compares costs.
+3. "One student's enrollments" (`WHERE student_id = ...`) and the cascade delete of a student
+   (the database must find that student's enrollments).
