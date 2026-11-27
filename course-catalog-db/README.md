@@ -62,3 +62,13 @@ Answers:
    rows reading the whole table costs about 1042, so the index wins. The planner compares costs.
 3. "One student's enrollments" (`WHERE student_id = ...`) and the cascade delete of a student
    (the database must find that student's enrollments).
+
+## Transaction
+
+Scenario: enroll a new student in a course — two inserts in one transaction.
+
+- The second insert failed: psql showed `violates foreign key constraint "enrollments_course_id_fkey"`, the
+  prompt became `=!>` (aborted), and even `SELECT` was rejected with `current transaction is aborted`.
+  After `ROLLBACK` the first insert was gone too: `count = 0` for madina@example.com.
+- Window B saw `count = 0` before `COMMIT` and `count = 1` after `COMMIT` (read committed).
+- Without a transaction the first insert would stay: a student with no enrollment, half an operation.
